@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"gorm.io/gorm"
+
 	"scrutineer/internal/db"
 	"scrutineer/internal/worker"
 )
@@ -76,6 +78,20 @@ type investigationReport struct {
 	Assessments []investigationAssessment `json:"assessments"`
 	CitedCode   []investigationCitedCode  `json:"cited_code"`
 	Policy      *investigationPolicy      `json:"policy"`
+	Related     []investigationRelated    `json:"related"`
+	// UnservedRelated counts related items the scan never fetched from GitHub, which are not shown.
+	UnservedRelated     int  `json:"-"`
+	RelatedLookupFailed bool `json:"-"`
+}
+
+type investigationRelated struct {
+	Number      int    `json:"number"`
+	Confidence  string `json:"confidence"`
+	Reason      string `json:"reason"`
+	Title       string `json:"-"`
+	URL         string `json:"-"`
+	State       string `json:"-"`
+	PullRequest bool   `json:"-"`
 }
 
 type investigationCitedCode struct {
@@ -156,6 +172,13 @@ func (c investigationCitedCode) CurrentLocation() string {
 	return ""
 }
 
+func (r investigationRelated) KindLabel() string {
+	if r.PullRequest {
+		return "Pull request"
+	}
+	return "Issue"
+}
+
 func (p investigationPolicy) OutcomeLabel() string {
 	if label, ok := policyOutcomeLabels[p.Outcome]; ok {
 		return label
@@ -169,7 +192,7 @@ type investigationAssessment struct {
 	Evidence string `json:"evidence"`
 }
 
-func scanInvestigationReport(scan db.Scan) *investigationReport {
+func scanInvestigationReport(gdb *gorm.DB, scan db.Scan) *investigationReport {
 	if scan.SkillName != investigateSkillName || scan.Report == "" {
 		return nil
 	}
@@ -177,5 +200,43 @@ func scanInvestigationReport(scan db.Scan) *investigationReport {
 	if err := json.Unmarshal([]byte(scan.Report), &report); err != nil {
 		return nil
 	}
+	resolveInvestigationRelated(gdb, scan, &report)
 	return &report
+}
+
+// resolveInvestigationRelated keeps only the related items the skill API served
+// to this scan or the earlier runs it resumed, and takes their title and link
+// from GitHub, not the model.
+func resolveInvestigationRelated(gdb *gorm.DB, scan db.Scan, report *investigationReport) {
+	if len(report.Related) == 0 {
+		return
+	}
+	var rows []db.ScanGitHubItem
+	if scan.ID != 0 {
+		root := scan.ID
+		if scan.ResumedFromScanID != nil {
+			root = *scan.ResumedFromScanID
+		}
+		err := gdb.Where("scan_id IN (?)", gdb.Model(&db.Scan{}).Select("id").Where("id = ? OR (resumed_from_scan_id = ? AND id <= ?)", root, root, scan.ID)).
+			Find(&rows).Error
+		if err != nil {
+			report.Related, report.RelatedLookupFailed = nil, true
+			return
+		}
+	}
+	served := make(map[int]db.ScanGitHubItem, len(rows))
+	for _, row := range rows {
+		served[row.Number] = row
+	}
+	kept := report.Related[:0]
+	for _, rel := range report.Related {
+		row, ok := served[rel.Number]
+		if !ok {
+			report.UnservedRelated++
+			continue
+		}
+		rel.Title, rel.URL, rel.State, rel.PullRequest = row.Title, row.URL, row.State, row.PullRequest
+		kept = append(kept, rel)
+	}
+	report.Related = kept
 }

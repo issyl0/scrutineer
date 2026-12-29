@@ -3422,6 +3422,9 @@ func (s *Server) deleteRepository(repo db.Repository) (deletedRepository, error)
 		if err := tx.Where("scan_id IN (SELECT id FROM scans WHERE repository_id = ?)", repo.ID).Delete(&db.ScanPreflightReceipt{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("scan_id IN (SELECT id FROM scans WHERE repository_id = ?)", repo.ID).Delete(&db.ScanGitHubItem{}).Error; err != nil {
+			return err
+		}
 		for _, child := range []any{
 			&db.Finding{}, &db.Scan{}, &db.Subproject{}, &db.Dependency{},
 			&db.Dependent{}, &db.Package{}, &db.Advisory{}, &db.AdvisoryAudit{}, &db.SBOMUpload{},

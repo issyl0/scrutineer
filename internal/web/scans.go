@@ -270,7 +270,7 @@ func (s *Server) scanShow(w http.ResponseWriter, r *http.Request) {
 		"Scan":               scan,
 		"GroupCostCap":       groupCap,
 		"GroupSpend":         groupSpend,
-		"Investigation":      scanInvestigationReport(scan),
+		"Investigation":      scanInvestigationReport(s.DB, scan),
 		"Diff":               parseScanDiffView(scan),
 		"DisclosureReviewID": s.disclosureReviewFindingID(scan),
 		"CanExportReport":    hasExportableScanReport(s.DB, &scan, skill),

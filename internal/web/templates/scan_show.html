@@ -342,6 +342,26 @@
         {{end}}
       </section>
       {{end}}
+      {{if or .Related .UnservedRelated .RelatedLookupFailed}}
+      <section class="border-b py-4 mb-4">
+        <h3 class="font-medium">Related issues and pull requests</h3>
+        {{if .RelatedLookupFailed}}<p class="text-sm text-muted-foreground">Related items could not be checked against what the investigation fetched, so none are shown.</p>{{end}}
+        {{if .Related}}
+        <table class="table table-fixed w-full my-2 text-sm">
+          <thead><tr><th class="w-40">Item</th><th>Title</th><th class="w-20">State</th><th class="w-24">Confidence</th><th>Reason</th></tr></thead>
+          <tbody>
+          {{range .Related}}
+            <tr>
+              <td><a href="{{.URL}}" rel="noopener noreferrer">{{.KindLabel}} #{{.Number}}</a></td>
+              <td>{{.Title}}</td><td>{{.State}}</td><td>{{.Confidence}}</td><td>{{.Reason}}</td>
+            </tr>
+          {{end}}
+          </tbody>
+        </table>
+        {{end}}
+        {{with .UnservedRelated}}<p class="text-sm text-muted-foreground">{{.}} cited item(s) left out: the investigation never fetched them from GitHub.</p>{{end}}
+      </section>
+      {{end}}
     {{end}}
     {{if .Findings}}
       <table class="table table-fixed w-full mb-4">

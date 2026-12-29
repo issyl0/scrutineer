@@ -194,6 +194,8 @@ func (s *Server) apiHandler() http.Handler {
 	mux.HandleFunc("GET /repositories/{id}/packages", s.apiListPackages)
 	mux.HandleFunc("GET /repositories/{id}/alternatives", s.apiListPackageAlternatives)
 	mux.HandleFunc("GET /repositories/{id}/advisories", s.apiListAdvisories)
+	mux.HandleFunc("GET /repositories/{id}/github/issues", s.apiSearchGitHubIssues)
+	mux.HandleFunc("GET /repositories/{id}/github/issues/{number}", s.apiGetGitHubIssue)
 	mux.HandleFunc("GET /repositories/{id}/dependents", s.apiListDependents)
 	mux.HandleFunc("GET /repositories/{id}/ecosystems/{source}/raw", s.apiGetEcosystemsRaw)
 	mux.HandleFunc("GET /repositories/{id}/expected", s.apiListExpectedFindings)

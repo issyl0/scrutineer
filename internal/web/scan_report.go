@@ -86,13 +86,14 @@ func renderScanReport(gdb *gorm.DB, scan *db.Scan, skill *db.Skill) string {
 	var b strings.Builder
 	writeScanReportHeader(&b, scan)
 	writeScanReportMetadata(&b, scan, skill)
-	if report := scanInvestigationReport(*scan); report != nil {
+	if report := scanInvestigationReport(gdb, *scan); report != nil {
 		fmt.Fprintf(&b, "## Investigation\n\n%s\n\n", report.Notes)
 		for _, assessment := range report.Assessments {
 			fmt.Fprintf(&b, "### %s\n\nOutcome: %s\n\n%s\n\n", assessment.Claim, assessment.Outcome, assessment.Evidence)
 		}
 		writeInvestigationCitedCode(&b, report.CitedCode)
 		writeInvestigationPolicy(&b, report.Policy)
+		writeInvestigationRelated(&b, report)
 	}
 	switch kind {
 	case "findings", "advisory_audit":
@@ -586,6 +587,27 @@ func writeInvestigationPolicy(b *strings.Builder, policy *investigationPolicy) {
 	}
 	if len(policy.Exclusions) > 0 {
 		b.WriteString("\n")
+	}
+}
+
+func writeInvestigationRelated(b *strings.Builder, report *investigationReport) {
+	if len(report.Related) == 0 && report.UnservedRelated == 0 && !report.RelatedLookupFailed {
+		return
+	}
+	b.WriteString("### Related issues and pull requests\n\n")
+	if report.RelatedLookupFailed {
+		b.WriteString("Related items could not be checked against what the investigation fetched, so none are shown.\n\n")
+	}
+	if len(report.Related) > 0 {
+		b.WriteString("| Item | Title | State | Confidence | Reason |\n|---|---|---|---|---|\n")
+		for _, r := range report.Related {
+			fmt.Fprintf(b, "| [%s #%d](%s) | %s | %s | %s | %s |\n", r.KindLabel(), r.Number, r.URL,
+				markdownText(r.Title), markdownText(r.State), markdownText(r.Confidence), markdownText(r.Reason))
+		}
+		b.WriteString("\n")
+	}
+	if report.UnservedRelated > 0 {
+		fmt.Fprintf(b, "%d cited item(s) left out: the investigation never fetched them from GitHub.\n\n", report.UnservedRelated)
 	}
 }
 

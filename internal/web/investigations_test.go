@@ -138,7 +138,7 @@ func TestInvestigationRequiresOperatorAndActiveSkill(t *testing.T) {
 
 func TestInvestigationResultWithoutCitedCodeOrPolicy(t *testing.T) {
 	// Reports written before the cited-code and policy checks still render.
-	report := scanInvestigationReport(db.Scan{SkillName: investigateSkillName,
+	report := scanInvestigationReport(nil, db.Scan{SkillName: investigateSkillName,
 		Report: `{"notes":"Older report.","assessments":[{"claim":"c","outcome":"inconclusive","evidence":"e"}],"findings":[]}`})
 	if report == nil || report.Policy != nil || len(report.CitedCode) != 0 {
 		t.Fatalf("older report parsed wrongly: %+v", report)
@@ -233,19 +233,26 @@ func TestInvestigationResultAndFindingsVisible(t *testing.T) {
 	scan.Report = `{"notes":"Checked the parser through its public API.","assessments":[{"claim":"Incomplete record","outcome":"inconclusive","evidence":"Parsing reproduced; consumer impact remains unestablished."}],` +
 		`"cited_code":[{"reference":"decode.go:12","path":"decode.go","line":12,"status":"moved","current_line":40,"detail":"The length check now sits later in the file."},` +
 		`{"reference":"legacy.go readRecord","path":"legacy.go","symbol":"readRecord","status":"changed","changed_by":"9f3c2ab","detail":"The quoted loop was rewritten."}],` +
-		`"policy":{"files":["SECURITY.md"],"outcome":"may_be_excluded","summary":"Resource exhaustion may be out of scope.","exclusions":[{"statement":"Memory exhaustion from large inputs is not a vulnerability.","source":"SECURITY.md:9","claim":"Incomplete record"}]},"findings":[]}`
+		`"policy":{"files":["SECURITY.md"],"outcome":"may_be_excluded","summary":"Resource exhaustion may be out of scope.","exclusions":[{"statement":"Memory exhaustion from large inputs is not a vulnerability.","source":"SECURITY.md:9","claim":"Incomplete record"}]},` +
+		`"related":[{"number":7,"confidence":"high","reason":"Fixes the same length check."},{"number":8,"confidence":"low","reason":"Never fetched."}],"findings":[]}`
 	s.DB.Save(&scan)
+	s.DB.Create(&db.ScanGitHubItem{ScanID: scan.ID, Number: 7, Title: "Fix decode length check", URL: "https://github.com/example/parser/pull/7", State: "closed", PullRequest: true})
 	for _, suffix := range []string{"", "/report.md"} {
 		w = httptest.NewRecorder()
 		s.Handler().ServeHTTP(w, localReq("GET", fmt.Sprintf("/scans/%d%s", scan.ID, suffix)))
 		for _, want := range []string{"inconclusive", "consumer impact remains unestablished",
-			"Code cited by the report", "decode.go:40", "Moved", "9f3c2ab", "Security policy", "May be excluded", "SECURITY.md:9"} {
+			"Code cited by the report", "decode.go:40", "Moved", "9f3c2ab", "Security policy", "May be excluded", "SECURITY.md:9",
+			"Related issues and pull requests", "Fix decode length check", "https://github.com/example/parser/pull/7", "Pull request #7",
+			"1 cited item(s) left out"} {
 			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), want) {
 				t.Fatalf("result %s missing %q: %d %s", suffix, want, w.Code, w.Body)
 			}
 		}
 		if strings.Contains(w.Body.String(), "<script>alert(1)</script>") {
 			t.Fatal("submitted text rendered as executable HTML")
+		}
+		if strings.Contains(w.Body.String(), "#8") || suffix != "" && strings.Contains(w.Body.String(), "Never fetched.") {
+			t.Fatal("an item the scan never fetched was shown")
 		}
 	}
 	finding := db.Finding{RepositoryID: scan.RepositoryID, ScanID: scan.ID, Title: "Confirmed consumer impact", Status: db.FindingNew, Severity: "Low"}
@@ -254,5 +261,34 @@ func TestInvestigationResultAndFindingsVisible(t *testing.T) {
 	s.Handler().ServeHTTP(w, localReq("GET", "/findings"))
 	if !strings.Contains(w.Body.String(), finding.Title) {
 		t.Fatal("investigation finding missing from default findings list")
+	}
+}
+
+func TestInvestigationRelatedKeepsItemsFetchedBeforeARetry(t *testing.T) {
+	s := investigationServer(t)
+	repo := db.Repository{URL: "https://github.com/example/parser", Name: "parser"}
+	s.DB.Create(&repo)
+	first := db.Scan{RepositoryID: repo.ID, SkillName: investigateSkillName, Status: db.ScanDone}
+	s.DB.Create(&first)
+	retry := db.Scan{RepositoryID: repo.ID, SkillName: investigateSkillName, Status: db.ScanDone, ResumedFromScanID: &first.ID,
+		Report: `{"notes":"n","assessments":[],"related":[{"number":42,"confidence":"high","reason":"Same fix."},{"number":43,"confidence":"low","reason":"r"}]}`}
+	s.DB.Create(&retry)
+	other := db.Scan{RepositoryID: repo.ID, SkillName: investigateSkillName, Status: db.ScanDone}
+	s.DB.Create(&other)
+	s.DB.Create(&db.ScanGitHubItem{ScanID: first.ID, Number: 42, Title: "Fix", URL: "https://github.com/example/parser/pull/42", State: "closed", PullRequest: true})
+	s.DB.Create(&db.ScanGitHubItem{ScanID: other.ID, Number: 43, Title: "Unrelated run", URL: "https://github.com/example/parser/issues/43", State: "open"})
+
+	report := scanInvestigationReport(s.DB, retry)
+	if report == nil || len(report.Related) != 1 || report.Related[0].Number != 42 || report.Related[0].Title != "Fix" || report.UnservedRelated != 1 {
+		t.Fatalf("related = %+v, unserved %d", report.Related, report.UnservedRelated)
+	}
+
+	// The first run's report must not gain an item only its retry fetched.
+	first.Report = `{"notes":"n","assessments":[],"related":[{"number":44,"confidence":"low","reason":"r"}]}`
+	later := db.Scan{RepositoryID: repo.ID, SkillName: investigateSkillName, Status: db.ScanDone, ResumedFromScanID: &first.ID}
+	s.DB.Create(&later)
+	s.DB.Create(&db.ScanGitHubItem{ScanID: later.ID, Number: 44, Title: "Later", URL: "https://github.com/example/parser/issues/44", State: "open"})
+	if report := scanInvestigationReport(s.DB, first); report == nil || len(report.Related) != 0 || report.UnservedRelated != 1 {
+		t.Fatalf("first run related = %+v", report)
 	}
 }

@@ -59,9 +59,17 @@ func TestInvestigationReportCitedCodeAndPolicy(t *testing.T) {
 		out, _ := json.Marshal(report)
 		return string(out)
 	}
+	withRelated := func(related string) string {
+		var report map[string]any
+		_ = json.Unmarshal([]byte(investigationWorkerReport(t, 0)), &report)
+		report["related"] = json.RawMessage(related)
+		out, _ := json.Marshal(report)
+		return string(out)
+	}
 	noPolicy := `{"files":[],"outcome":"no_policy","summary":"The repository has no security policy.","exclusions":[]}`
 	excluded := `{"files":["SECURITY.md"],"outcome":"excluded","summary":"Denial of service is out of scope.","exclusions":[{"statement":"Denial of service is not a vulnerability.","source":"SECURITY.md:14","claim":"Malformed records may cross a security boundary"}]}`
 	for name, report := range map[string]string{
+		"no related":                   withRelated(`[]`),
 		"no citations":                 withFields(`[]`, ""),
 		"moved":                        withFields(`[{"reference":"parser.go:12","path":"parser.go","line":12,"status":"moved","current_line":40,"detail":"Same check, later in the file."}]`, ""),
 		"moved to another file":        withFields(`[{"reference":"parser.go:12","path":"parser.go","line":12,"status":"moved","current_path":"decode.go","current_line":8,"detail":"The check moved into the decoder."}]`, ""),
@@ -87,6 +95,7 @@ func TestInvestigationReportCitedCodeAndPolicy(t *testing.T) {
 	for name, report := range map[string]string{
 		"missing cited_code":       missing("cited_code"),
 		"missing policy":           missing("policy"),
+		"missing related":          missing("related"),
 		"moved without line":       withFields(`[{"reference":"parser.go:12","path":"parser.go","status":"moved","detail":"Moved."}]`, ""),
 		"changed with bad commit":  withFields(`[{"reference":"parser.go:12","path":"parser.go","status":"changed","changed_by":"HEAD~1","detail":"Changed."}]`, ""),
 		"found without path":       withFields(`[{"reference":"decode()","path":"","status":"found","detail":"Found."}]`, ""),
@@ -100,6 +109,10 @@ func TestInvestigationReportCitedCodeAndPolicy(t *testing.T) {
 		"policy outcome, no files": withFields("", `{"files":[],"outcome":"in_scope","summary":"Covered.","exclusions":[]}`),
 		"no policy but files read": withFields("", `{"files":["SECURITY.md"],"outcome":"no_policy","summary":"None.","exclusions":[]}`),
 		"unknown policy outcome":   withFields("", strings.Replace(noPolicy, "no_policy", "unclear", 1)),
+		"related without number":   withRelated(`[{"confidence":"high","reason":"Same fix."}]`),
+		"related bad confidence":   withRelated(`[{"number":1,"confidence":"certain","reason":"Same fix."}]`),
+		"related with url":         withRelated(`[{"number":1,"confidence":"high","reason":"Same fix.","url":"https://evil.example"}]`),
+		"too many related":         withRelated("[" + strings.TrimSuffix(strings.Repeat(`{"number":1,"confidence":"low","reason":"r"},`, 11), ",") + "]"),
 	} {
 		if detail := ValidateReportSchema(parsed.SchemaJSON, report); detail == "" {
 			t.Errorf("%s accepted", name)
@@ -191,6 +204,7 @@ func investigationWorkerReport(t *testing.T, count int) string {
 			"files": []string{"SECURITY.md"}, "outcome": "in_scope", "exclusions": []any{},
 			"summary": "The policy covers parsing of untrusted records.",
 		},
+		"related": []map[string]any{{"number": 42, "confidence": "medium", "reason": "Hardens the same length check."}},
 	})
 	if err != nil {
 		t.Fatal(err)

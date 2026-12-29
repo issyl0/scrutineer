@@ -252,6 +252,67 @@ paths:
                 items: { $ref: '#/components/schemas/Advisory' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  /repositories/{id}/github/issues:
+    get:
+      summary: Search this repository's GitHub issues and pull requests
+      description: >
+        Searches github.com issues and pull requests, open or closed, of the
+        token's repository only, and records each result as served to the
+        scan. Bodies are left out. Set GITHUB_TOKEN on the host to raise
+        GitHub's rate limit.
+      operationId: searchRepositoryGitHubIssues
+      parameters:
+        - $ref: '#/components/parameters/RepositoryID'
+        - name: q
+          in: query
+          required: true
+          description: 1 to 256 characters of GitHub search terms, without repo, org, user or owner qualifiers.
+          schema: { type: string, minLength: 1, maxLength: 256 }
+      responses:
+        '200':
+          description: Up to 20 matching items
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/GitHubIssue' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '502':
+          description: GitHub failed or refused the request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /repositories/{id}/github/issues/{number}:
+    get:
+      summary: Read one GitHub issue or pull request of this repository
+      description: >
+        Returns the item with its body, cut to 8 KiB, and records it as
+        served to the scan.
+      operationId: getRepositoryGitHubIssue
+      parameters:
+        - $ref: '#/components/parameters/RepositoryID'
+        - name: number
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GitHubIssue' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '502':
+          description: GitHub failed or refused the request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
   /repositories/{id}/dependents:
     get:
       summary: List downstream dependents of this repository's packages
@@ -1901,6 +1962,17 @@ components:
         packages:       { type: string, description: Comma-joined affected package names. }
         published_at:   { type: string, format: date-time, nullable: true }
         withdrawn_at:   { type: string, format: date-time, nullable: true }
+
+    GitHubIssue:
+      type: object
+      required: [number, title, state, pull_request, url]
+      properties:
+        number:       { type: integer }
+        title:        { type: string }
+        state:        { type: string }
+        pull_request: { type: boolean }
+        url:          { type: string }
+        body:         { type: string, description: Present only when reading one item. }
 
     Dependent:
       type: object
